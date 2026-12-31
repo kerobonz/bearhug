@@ -1,0 +1,1867 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090a0f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Bojack POV Bearhug Simulator</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090a0f'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23ef4444' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%23f97316'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg-base: #090a0f;
+      --panel-bg: rgba(12, 14, 22, 0.78);
+      --panel-border: rgba(255, 255, 255, 0.12);
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+
+      --stamina-color: #22c55e;
+      --pressure-color: #f97316;
+      --phase-accent: #38bdf8;
+      --danger-color: #ef4444;
+
+      --vignette-opacity: 0.28;
+      --vignette-inner: 56%;
+      --char-scale: 1;
+      --char-squeeze-x: 1;
+      --char-squeeze-y: 1;
+      --arms-squeeze: 0;
+      --pressure-ratio: 0;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      font-family: 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: none;
+    }
+
+    /* Fullscreen viewport container */
+    #app {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100dvh;
+      max-width: 540px;
+      margin: 0 auto;
+      overflow: hidden;
+      background-color: var(--bg-base);
+      box-shadow: 0 0 60px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Shakeable backdrop + visual stage layer */
+    #shake-root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      will-change: transform;
+    }
+
+    /* Background image layer */
+    #bg-layer {
+      position: absolute;
+      inset: -14px;
+      z-index: 0;
+      background:
+        radial-gradient(ellipse at 50% 25%, rgba(65, 52, 46, 0.42) 0%, rgba(20, 18, 26, 0.85) 58%, #07080d 100%),
+        linear-gradient(180deg, #1b1822 0%, #111018 45%, #090a0f 100%);
+      background-size: cover;
+      background-position: center;
+      transition: filter 0.25s ease;
+    }
+
+    #bg-layer.has-image {
+      background-color: #090a0f;
+    }
+
+    /* Subtle dark atmospheric rock silhouette pattern when bg_rock.webp is absent */
+    #bg-layer:not(.has-image)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 20% 78%, rgba(44, 34, 30, 0.5) 0%, transparent 45%),
+        radial-gradient(circle at 82% 72%, rgba(38, 30, 34, 0.45) 0%, transparent 42%),
+        repeating-linear-gradient(
+          -18deg,
+          rgba(255, 255, 255, 0.015) 0px,
+          rgba(255, 255, 255, 0.015) 2px,
+          transparent 2px,
+          transparent 14px
+        );
+      pointer-events: none;
+    }
+
+    /* Vignette overlay - intensifies as stamina drops */
+    #vignette-layer {
+      position: absolute;
+      inset: -14px;
+      z-index: 4;
+      pointer-events: none;
+      background: radial-gradient(
+        ellipse at 50% 44%,
+        rgba(0, 0, 0, 0) var(--vignette-inner),
+        rgba(4, 2, 8, calc(var(--vignette-opacity) * 0.72)) 78%,
+        rgba(0, 0, 0, var(--vignette-opacity)) 100%
+      );
+      transition: background 0.12s linear;
+    }
+
+    /* Struggle warning border flash */
+    #warning-frame {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      opacity: 0;
+      border: 4px solid rgba(239, 68, 68, 0.85);
+      box-shadow:
+        inset 0 0 38px rgba(239, 68, 68, 0.65),
+        inset 0 0 12px rgba(254, 202, 202, 0.5);
+    }
+
+    #warning-frame.active {
+      animation: warningPulse 0.45s ease-in-out infinite alternate;
+    }
+
+    @keyframes warningPulse {
+      0% { opacity: 0.22; }
+      100% { opacity: 0.96; }
+    }
+
+    /* Impact flash for struggle crush / KO */
+    #impact-flash {
+      position: absolute;
+      inset: 0;
+      z-index: 21;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.75), rgba(239, 68, 68, 0.45));
+    }
+
+    #impact-flash.flash-crush {
+      animation: impactBurst 0.36s ease-out forwards;
+    }
+
+    #impact-flash.flash-ko {
+      background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.9), rgba(15, 23, 42, 0.85));
+      animation: impactBurst 0.65s ease-out forwards;
+    }
+
+    @keyframes impactBurst {
+      0% { opacity: 0.9; }
+      100% { opacity: 0; }
+    }
+
+    /* Screen shake animations */
+    .shake-light {
+      animation: shakeLight 0.14s linear infinite;
+    }
+
+    .shake-medium {
+      animation: shakeMedium 0.11s linear infinite;
+    }
+
+    .shake-heavy {
+      animation: shakeHeavy 0.085s linear infinite;
+    }
+
+    @keyframes shakeLight {
+      0%   { transform: translate3d(0, 0, 0); }
+      25%  { transform: translate3d(-1.5px, 1px, 0); }
+      50%  { transform: translate3d(1.5px, -1px, 0); }
+      75%  { transform: translate3d(-1px, -1.5px, 0); }
+      100% { transform: translate3d(0, 0, 0); }
+    }
+
+    @keyframes shakeMedium {
+      0%   { transform: translate3d(0, 0, 0); }
+      20%  { transform: translate3d(-3px, 2px, 0); }
+      40%  { transform: translate3d(3px, -2px, 0); }
+      60%  { transform: translate3d(-2.5px, -2px, 0); }
+      80%  { transform: translate3d(2.5px, 2.5px, 0); }
+      100% { transform: translate3d(0, 0, 0); }
+    }
+
+    @keyframes shakeHeavy {
+      0%   { transform: translate3d(0, 0, 0) rotate(0deg); }
+      20%  { transform: translate3d(-6px, 3px, 0) rotate(-0.45deg); }
+      40%  { transform: translate3d(6px, -4px, 0) rotate(0.45deg); }
+      60%  { transform: translate3d(-5px, -3px, 0) rotate(-0.35deg); }
+      80%  { transform: translate3d(5px, 4px, 0) rotate(0.35deg); }
+      100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+    }
+
+    /* ============================================================
+       1. TOP STATUS AREA
+       ============================================================ */
+    .status-area {
+      position: relative;
+      z-index: 10;
+      padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 10px;
+      background: linear-gradient(180deg, rgba(8, 9, 14, 0.92) 0%, rgba(8, 9, 14, 0.72) 82%, rgba(8, 9, 14, 0) 100%);
+      flex-shrink: 0;
+    }
+
+    .status-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .phase-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid var(--phase-accent);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--phase-accent);
+      box-shadow: 0 0 12px rgba(0, 0, 0, 0.4);
+      transition: border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .phase-pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 10px;
+      border: 1px solid var(--panel-border);
+      background: rgba(15, 23, 42, 0.82);
+      color: var(--text-main);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: transform 0.1s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.94);
+    }
+
+    .icon-btn svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn.vib-on {
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #86efac;
+    }
+
+    .icon-btn.vib-off {
+      border-color: rgba(148, 163, 184, 0.3);
+      color: var(--text-muted);
+      opacity: 0.8;
+    }
+
+    .icon-btn.reset-highlight {
+      border-color: rgba(249, 115, 22, 0.9);
+      background: rgba(249, 115, 22, 0.22);
+      color: #fed7aa;
+      animation: resetGlow 1.3s ease-in-out infinite alternate;
+    }
+
+    @keyframes resetGlow {
+      0% { box-shadow: 0 0 6px rgba(249, 115, 22, 0.35); }
+      100% { box-shadow: 0 0 18px rgba(249, 115, 22, 0.85); }
+    }
+
+    /* Gauges */
+    .gauges {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 9px 11px;
+      border-radius: 12px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .gauge-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .gauge-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+
+    .gauge-label {
+      color: #cbd5e1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .gauge-sub {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+
+    .gauge-value {
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .gauge-track {
+      position: relative;
+      width: 100%;
+      height: 11px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+    }
+
+    .gauge-ghost {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 100%;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.45);
+      transition: width 0.42s ease-out;
+    }
+
+    .gauge-fill {
+      position: relative;
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      will-change: width;
+    }
+
+    #stamina-fill {
+      width: 100%;
+      background: linear-gradient(90deg, #16a34a, var(--stamina-color));
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.45);
+      transition: background 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    #pressure-fill {
+      width: 0%;
+      background: linear-gradient(90deg, #f59e0b 0%, #f97316 55%, #ef4444 100%);
+      box-shadow: 0 0 12px rgba(249, 115, 22, 0.55);
+    }
+
+    /* 70% threshold marker on Pressure gauge */
+    .pressure-threshold {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 70%;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.45);
+      z-index: 2;
+      pointer-events: none;
+      transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .pressure-threshold.active {
+      background: #fef08a;
+      box-shadow: 0 0 8px #fef08a;
+      width: 3px;
+    }
+
+    /* ============================================================
+       2. MAIN VISUAL AREA
+       ============================================================ */
+    .visual-area {
+      position: relative;
+      z-index: 2;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 14px;
+      overflow: hidden;
+    }
+
+    /* Struggle Event Floating HUD */
+    #struggle-hud {
+      position: absolute;
+      top: 6px;
+      left: 14px;
+      right: 14px;
+      z-index: 12;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(127, 29, 29, 0.88);
+      border: 1px solid rgba(248, 113, 113, 0.85);
+      box-shadow: 0 6px 22px rgba(220, 38, 38, 0.4);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      opacity: 0;
+      transform: translateY(-10px) scale(0.97);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    #struggle-hud.active {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .struggle-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      color: #fecaca;
+      margin-bottom: 5px;
+    }
+
+    .struggle-header .alert-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: #fef08a;
+    }
+
+    .struggle-bars {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .mini-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mini-bar-label {
+      font-size: 9px;
+      font-weight: 700;
+      color: #fee2e2;
+      letter-spacing: 0.04em;
+    }
+
+    .mini-bar-track {
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+
+    #struggle-crush-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #facc15, #f97316);
+      border-radius: 999px;
+    }
+
+    #struggle-time-fill {
+      height: 100%;
+      width: 100%;
+      background: #f87171;
+      border-radius: 999px;
+    }
+
+    /* Event result toast */
+    #event-toast {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      z-index: 14;
+      transform: translate(-50%, -12px) scale(0.92);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    #event-toast.visible {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    #event-toast.toast-crush {
+      background: rgba(234, 88, 12, 0.92);
+      border: 1px solid #fed7aa;
+      color: #fff;
+      box-shadow: 0 4px 20px rgba(234, 88, 12, 0.6);
+    }
+
+    #event-toast.toast-resist {
+      background: rgba(30, 58, 138, 0.92);
+      border: 1px solid #93c5fd;
+      color: #eff6ff;
+      box-shadow: 0 4px 20px rgba(59, 130, 246, 0.5);
+    }
+
+    #event-toast.toast-ko {
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid #c084fc;
+      color: #f3e8ff;
+      box-shadow: 0 4px 24px rgba(168, 85, 247, 0.55);
+    }
+
+    /* Character container with dynamic compression scale */
+    #char-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: scale(
+        calc(var(--char-scale) * var(--char-squeeze-x)),
+        calc(var(--char-scale) * var(--char-squeeze-y))
+      );
+      transition: transform 0.08s linear;
+      will-change: transform;
+    }
+
+    #char-image {
+      display: none;
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: 100%;
+      object-fit: contain;
+      filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.78));
+      pointer-events: none;
+    }
+
+    #char-image.loaded {
+      display: block;
+    }
+
+    /* Fallback card when character image is missing or fails to load */
+    #char-fallback {
+      width: min(86%, 320px);
+      aspect-ratio: 3 / 4;
+      max-height: 92%;
+      border-radius: 18px;
+      border: 3px dashed var(--phase-accent);
+      background: linear-gradient(160deg, rgba(15, 23, 42, 0.86) 0%, rgba(9, 10, 18, 0.92) 100%);
+      box-shadow:
+        0 0 28px rgba(0, 0, 0, 0.65),
+        inset 0 0 32px rgba(255, 255, 255, 0.04);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px 16px;
+      gap: 10px;
+      transition: border-color 0.22s ease, box-shadow 0.22s ease;
+    }
+
+    #char-fallback.hidden {
+      display: none;
+    }
+
+    .fallback-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      border: 2px solid var(--phase-accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--phase-accent);
+      background: rgba(255, 255, 255, 0.04);
+      font-size: 24px;
+      font-weight: 900;
+    }
+
+    .fallback-phase {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--phase-accent);
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .fallback-filename {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: #f8fafc;
+      background: rgba(0, 0, 0, 0.5);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 5px 10px;
+      border-radius: 8px;
+      word-break: break-all;
+    }
+
+    .fallback-state {
+      font-size: 14px;
+      font-weight: 700;
+      color: #e2e8f0;
+      line-height: 1.45;
+    }
+
+    .fallback-note {
+      font-size: 10px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      max-width: 240px;
+    }
+
+    /* Background fallback status badge (only visible when bg_rock.webp is missing) */
+    #bg-fallback-badge {
+      position: absolute;
+      bottom: 6px;
+      right: 12px;
+      z-index: 7;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10px;
+      color: rgba(148, 163, 184, 0.72);
+      background: rgba(9, 10, 15, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      padding: 2px 7px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+
+    #bg-fallback-badge.hidden {
+      display: none;
+    }
+
+    /* Optional foreground Bojack arms overlay */
+    #arms-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      transform: scale(calc(1 + var(--arms-squeeze) * 0.055)) translateY(calc(var(--arms-squeeze) * -6px));
+      transition: transform 0.08s linear;
+      will-change: transform;
+    }
+
+    #arms-overlay.loaded {
+      display: block;
+    }
+
+    /* ============================================================
+       3. DIALOGUE BUBBLE AREA
+       ============================================================ */
+    .dialogue-area {
+      position: relative;
+      z-index: 10;
+      flex-shrink: 0;
+      padding: 6px 14px 8px;
+    }
+
+    .dialogue-box {
+      position: relative;
+      min-height: 74px;
+      max-height: 74px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: rgba(10, 12, 20, 0.86);
+      border: 1px solid var(--panel-border);
+      border-left: 4px solid var(--phase-accent);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      transition: border-left-color 0.2s ease;
+    }
+
+    .dialogue-speaker {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: var(--phase-accent);
+      text-transform: uppercase;
+    }
+
+    #dialogue-text {
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.38;
+      color: #f8fafc;
+      letter-spacing: 0.02em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+
+    /* ============================================================
+       4. CONTROL AREA (HOLD BUTTON)
+       ============================================================ */
+    .control-area {
+      position: relative;
+      z-index: 10;
+      flex-shrink: 0;
+      padding: 6px 14px calc(env(safe-area-inset-bottom, 0px) + 14px);
+      background: linear-gradient(0deg, rgba(8, 9, 14, 0.96) 0%, rgba(8, 9, 14, 0.72) 78%, rgba(8, 9, 14, 0) 100%);
+    }
+
+    #btn-hold {
+      position: relative;
+      width: 100%;
+      height: 76px;
+      border-radius: 18px;
+      border: 2px solid rgba(249, 115, 22, 0.75);
+      background: linear-gradient(180deg, #271518 0%, #170c10 100%);
+      color: #fff;
+      cursor: pointer;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      box-shadow:
+        0 8px 24px rgba(0, 0, 0, 0.65),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      touch-action: none;
+      transition: transform 0.08s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    /* Dynamic pressure fill inside button */
+    #btn-hold-fill {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, rgba(234, 88, 12, 0.45), rgba(220, 38, 38, 0.72));
+      transform-origin: left center;
+      transform: scaleX(var(--pressure-ratio));
+      pointer-events: none;
+      will-change: transform;
+    }
+
+    #btn-hold .hold-title {
+      position: relative;
+      z-index: 1;
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+    }
+
+    #btn-hold .hold-sub {
+      position: relative;
+      z-index: 1;
+      font-size: 11px;
+      font-weight: 600;
+      color: #fed7aa;
+      letter-spacing: 0.05em;
+      opacity: 0.92;
+    }
+
+    #btn-hold.holding {
+      transform: scale(0.975);
+      border-color: #ef4444;
+      box-shadow:
+        0 0 26px rgba(239, 68, 68, 0.65),
+        inset 0 0 18px rgba(254, 202, 202, 0.25);
+    }
+
+    #btn-hold.struggle-urge {
+      border-color: #facc15;
+      box-shadow: 0 0 22px rgba(250, 204, 21, 0.55);
+    }
+
+    #btn-hold.ko-locked {
+      border-color: rgba(148, 163, 184, 0.35);
+      background: linear-gradient(180deg, #161822 0%, #0e1018 100%);
+      color: #94a3b8;
+      box-shadow: none;
+    }
+
+    #btn-hold.ko-locked .hold-sub {
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="shake-root">
+      <!-- Background layer -->
+      <div id="bg-layer" aria-hidden="true"></div>
+
+      <!-- 1. Top Status Gauges & Controls -->
+      <header class="status-area">
+        <div class="status-top-row">
+          <div id="phase-pill" class="phase-pill" aria-live="polite">
+            <span class="dot"></span>
+            <span id="phase-pill-text">PHASE 1 · GLARE</span>
+          </div>
+
+          <div class="top-actions">
+            <button id="btn-vibrate" class="icon-btn vib-on" type="button" aria-pressed="true" title="バイブレーション ON/OFF">
+              <svg id="icon-vib-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="7" y="4" width="10" height="16" rx="2"></rect>
+                <path d="M3 8v8"></path>
+                <path d="M21 8v8"></path>
+              </svg>
+              <svg id="icon-vib-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:none" aria-hidden="true">
+                <rect x="7" y="4" width="10" height="16" rx="2"></rect>
+                <line x1="3" y1="3" x2="21" y2="21"></line>
+              </svg>
+              <span id="btn-vibrate-label">VIB ON</span>
+            </button>
+
+            <button id="btn-reset" class="icon-btn" type="button" title="最初からやり直す">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                <path d="M3 3v5h5"></path>
+              </svg>
+              <span>RESET</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="gauges">
+          <div class="gauge-row">
+            <div class="gauge-header">
+              <span class="gauge-label">STAMINA <span class="gauge-sub">意識・体力</span></span>
+              <span id="stamina-value" class="gauge-value">100%</span>
+            </div>
+            <div class="gauge-track" role="progressbar" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="stamina-track">
+              <div id="stamina-ghost" class="gauge-ghost"></div>
+              <div id="stamina-fill" class="gauge-fill"></div>
+            </div>
+          </div>
+
+          <div class="gauge-row">
+            <div class="gauge-header">
+              <span class="gauge-label">GRIP PRESSURE <span class="gauge-sub">締め付け圧力</span></span>
+              <span id="pressure-value" class="gauge-value">0%</span>
+            </div>
+            <div class="gauge-track" role="progressbar" aria-label="Grip Pressure" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="pressure-track">
+              <div id="pressure-threshold" class="pressure-threshold" title="抵抗解除ライン (70%)"></div>
+              <div id="pressure-fill" class="gauge-fill"></div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 2. Main Visual Area -->
+      <main class="visual-area">
+        <!-- Struggle Event HUD Overlay -->
+        <div id="struggle-hud" aria-live="assertive">
+          <div class="struggle-header">
+            <span class="alert-tag">⚠ 抵抗発生！ HOLDで70%以上を維持</span>
+            <span id="struggle-status-text">CRUSHING...</span>
+          </div>
+          <div class="struggle-bars">
+            <div class="mini-bar-wrap">
+              <span class="mini-bar-label">潰し込み (CRUSH)</span>
+              <div class="mini-bar-track"><div id="struggle-crush-fill"></div></div>
+            </div>
+            <div class="mini-bar-wrap">
+              <span class="mini-bar-label">残り時間 (TIME)</span>
+              <div class="mini-bar-track"><div id="struggle-time-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Event Feedback Toast -->
+        <div id="event-toast" aria-live="polite"></div>
+
+        <!-- Character Sprite / Fallback Stage -->
+        <div id="char-stage">
+          <img id="char-image" alt="悟飯の表情" draggable="false" />
+          <div id="char-fallback" role="img" aria-label="画像フォールバック表示">
+            <div id="fallback-icon" class="fallback-icon">01</div>
+            <div id="fallback-phase" class="fallback-phase">phase_1_glare</div>
+            <div id="fallback-filename" class="fallback-filename">images/gohan_01_glare.png</div>
+            <div id="fallback-state" class="fallback-state">強気・睨み・歯を食いしばる</div>
+            <div class="fallback-note">images/ フォルダに画像を配置すると自動で表示されます</div>
+          </div>
+        </div>
+
+        <!-- Optional Foreground Bojack Arms Overlay -->
+        <img id="arms-overlay" alt="" aria-hidden="true" draggable="false" />
+
+        <!-- Background Fallback Indicator -->
+        <div id="bg-fallback-badge">BG: images/bg_rock.webp (fallback)</div>
+      </main>
+
+      <!-- 3. Dialogue Bubble Area -->
+      <section class="dialogue-area" aria-live="polite">
+        <div class="dialogue-box">
+          <div id="dialogue-speaker" class="dialogue-speaker">GOHAN</div>
+          <div id="dialogue-text"></div>
+        </div>
+      </section>
+
+      <!-- 4. Bottom Control Area -->
+      <footer class="control-area">
+        <button id="btn-hold" type="button" oncontextmenu="return false;">
+          <span id="btn-hold-fill" aria-hidden="true"></span>
+          <span id="btn-hold-title" class="hold-title">締め上げる（HOLD）</span>
+          <span id="btn-hold-sub" class="hold-sub">長押しで圧力を高める</span>
+        </button>
+      </footer>
+
+      <!-- Visual Effect Overlays (inside shake-root, below HUD) -->
+      <div id="vignette-layer" aria-hidden="true"></div>
+    </div>
+
+    <!-- Viewport-locked Overlays -->
+    <div id="warning-frame" aria-hidden="true"></div>
+    <div id="impact-flash" aria-hidden="true"></div>
+  </div>
+
+  <script>
+    'use strict';
+
+    /* =========================================================================
+       セリフ定義オブジェクト（後から簡単に編集・追加可能）
+       ========================================================================= */
+    const DIALOGUES = {
+      phase_1_glare: [
+        '「くっ…放せ…！」',
+        '「こんなの…！」',
+        '「ぐぬっ…この程度で…！」',
+        '「くそっ…離しやがれ…！」',
+        '「なめるな…っ！」'
+      ],
+      phase_2_pain: [
+        '「ぐあっ…！」',
+        '「い、息が…！」',
+        '「うぐっ…！ 肋骨が…！」',
+        '「がはっ…！ くそっ…！」',
+        '「っ…締め付けが…強すぎる…！」'
+      ],
+      phase_3_struggle: [
+        '「うおおっ…負けるか…！」',
+        '「は、放せぇぇっ…！」',
+        '「くそっ…振りほどいてやる…！」',
+        '「ぬおおっ…！ まだ終わるか…！」'
+      ],
+      phase_4_limit: [
+        '「はっ…あ…っ…」',
+        '「ち、力が…ぬけ…」',
+        '「あ…ぐっ…もう…息が…」',
+        '「う…あっ…視界が…暗く…」',
+        '「だ、だめだ…体が…」'
+      ],
+      phase_5_ko: [
+        '「…………」',
+        '「……（ぐったり）」',
+        '「…………（完全に脱力している）」'
+      ]
+    };
+
+    /* =========================================================================
+       ゲームバランス・演出パラメータ
+       ========================================================================= */
+    const GAME_CONFIG = {
+      pressureRisePerSec: 60,        // HOLD中のPressure上昇速度 (%/秒)
+      pressureDecayPerSec: 26,       // 離した時のPressure低下速度 (%/秒)
+      staminaDrainMinPerSec: 1.2,    // 低圧時のStamina減少速度 (%/秒)
+      staminaDrainMaxPerSec: 5.4,    // 最大圧力時のStamina減少速度 (%/秒)
+      staminaRecoverPerSec: 0.35,    // 指を離し低圧時のごく微量な呼吸回復 (%/秒)
+      struggleMinStamina: 20,        // 抵抗イベント発生の下限Stamina (%)
+      struggleMaxStamina: 80,        // 抵抗イベント発生の上限Stamina (%)
+      struggleIntervalMinMs: 4000,   // 抵抗イベント間隔の最小値 (ms)
+      struggleIntervalMaxMs: 8000,   // 抵抗イベント間隔の最大値 (ms)
+      struggleDurationMs: 4200,      // 抵抗イベントの制限時間 (ms)
+      struggleRequiredPressure: 70,  // 抵抗を潰すために必要なPressure (%)
+      struggleCrushHoldMs: 1200,     // 70%以上を維持して解除するまでの時間 (ms)
+      struggleCrushBonusDamage: 12,  // 抵抗解除時のボーナスダメージ (%)
+      struggleFailRecover: 7,        // 抵抗放置時のStamina回復量 (%)
+      dialogueAutoIntervalMs: 3600   // セリフの定期更新間隔 (ms)
+    };
+
+    /* =========================================================================
+       フェーズ定義・アセットパス
+       ========================================================================= */
+    const ASSETS = {
+      bg: 'images/bg_rock.webp',
+      arms: 'images/bojack_arms_overlay.png'
+    };
+
+    const PHASES = {
+      phase_1_glare: {
+        id: 'phase_1_glare',
+        badge: 'PHASE 1 · GLARE',
+        iconText: '01',
+        image: 'images/gohan_01_glare.png',
+        stateText: '強気・睨み・歯を食いしばる',
+        accent: '#38bdf8',
+        typeSpeedMs: 36
+      },
+      phase_2_pain: {
+        id: 'phase_2_pain',
+        badge: 'PHASE 2 · PAIN',
+        iconText: '02',
+        image: 'images/gohan_02_pain.png',
+        stateText: '汗だく・苦悶・眉間に皺',
+        accent: '#f59e0b',
+        typeSpeedMs: 42
+      },
+      phase_3_struggle: {
+        id: 'phase_3_struggle',
+        badge: 'EVENT · STRUGGLE!',
+        iconText: '03',
+        image: 'images/gohan_03_struggle.png',
+        fallbackImage: 'images/gohan_02_pain.png',
+        stateText: '抵抗発生・必死に力を込める',
+        accent: '#ef4444',
+        typeSpeedMs: 28
+      },
+      phase_4_limit: {
+        id: 'phase_4_limit',
+        badge: 'PHASE 4 · LIMIT',
+        iconText: '04',
+        image: 'images/gohan_04_limit.png',
+        stateText: '目が泳ぐ・息が詰まる・限界寸前',
+        accent: '#c084fc',
+        typeSpeedMs: 58
+      },
+      phase_5_ko: {
+        id: 'phase_5_ko',
+        badge: 'PHASE 5 · K.O.',
+        iconText: 'KO',
+        image: 'images/gohan_05_ko.png',
+        stateText: '意識喪失・完全に脱力',
+        accent: '#94a3b8',
+        typeSpeedMs: 75
+      }
+    };
+
+    /* =========================================================================
+       DOM参照
+       ========================================================================= */
+    const rootStyle = document.documentElement.style;
+    const dom = {
+      shakeRoot: document.getElementById('shake-root'),
+      bgLayer: document.getElementById('bg-layer'),
+      bgFallbackBadge: document.getElementById('bg-fallback-badge'),
+      armsOverlay: document.getElementById('arms-overlay'),
+      warningFrame: document.getElementById('warning-frame'),
+      impactFlash: document.getElementById('impact-flash'),
+
+      phasePillText: document.getElementById('phase-pill-text'),
+      btnVibrate: document.getElementById('btn-vibrate'),
+      btnVibrateLabel: document.getElementById('btn-vibrate-label'),
+      iconVibOn: document.getElementById('icon-vib-on'),
+      iconVibOff: document.getElementById('icon-vib-off'),
+      btnReset: document.getElementById('btn-reset'),
+
+      staminaValue: document.getElementById('stamina-value'),
+      staminaFill: document.getElementById('stamina-fill'),
+      staminaGhost: document.getElementById('stamina-ghost'),
+      staminaTrack: document.getElementById('stamina-track'),
+
+      pressureValue: document.getElementById('pressure-value'),
+      pressureFill: document.getElementById('pressure-fill'),
+      pressureTrack: document.getElementById('pressure-track'),
+      pressureThreshold: document.getElementById('pressure-threshold'),
+
+      struggleHud: document.getElementById('struggle-hud'),
+      struggleStatusText: document.getElementById('struggle-status-text'),
+      struggleCrushFill: document.getElementById('struggle-crush-fill'),
+      struggleTimeFill: document.getElementById('struggle-time-fill'),
+      eventToast: document.getElementById('event-toast'),
+
+      charImage: document.getElementById('char-image'),
+      charFallback: document.getElementById('char-fallback'),
+      fallbackIcon: document.getElementById('fallback-icon'),
+      fallbackPhase: document.getElementById('fallback-phase'),
+      fallbackFilename: document.getElementById('fallback-filename'),
+      fallbackState: document.getElementById('fallback-state'),
+
+      dialogueText: document.getElementById('dialogue-text'),
+      btnHold: document.getElementById('btn-hold'),
+      btnHoldTitle: document.getElementById('btn-hold-title'),
+      btnHoldSub: document.getElementById('btn-hold-sub')
+    };
+
+    /* =========================================================================
+       画像プリロード管理（チラつき防止＆フォールバック判定）
+       ========================================================================= */
+    const imageCache = new Map();
+
+    function preloadAllImages() {
+      const paths = [
+        ASSETS.bg,
+        ASSETS.arms,
+        PHASES.phase_1_glare.image,
+        PHASES.phase_2_pain.image,
+        PHASES.phase_3_struggle.image,
+        PHASES.phase_4_limit.image,
+        PHASES.phase_5_ko.image
+      ];
+
+      paths.forEach((path) => {
+        const entry = { status: 'loading', img: new Image() };
+        imageCache.set(path, entry);
+
+        entry.img.onload = () => {
+          entry.status = 'loaded';
+          onImageAssetUpdated(path);
+        };
+        entry.img.onerror = () => {
+          entry.status = 'error';
+          onImageAssetUpdated(path);
+        };
+        entry.img.src = path;
+      });
+    }
+
+    function onImageAssetUpdated(path) {
+      if (path === ASSETS.bg) {
+        const entry = imageCache.get(ASSETS.bg);
+        if (entry && entry.status === 'loaded') {
+          dom.bgLayer.style.backgroundImage = `url("${ASSETS.bg}")`;
+          dom.bgLayer.classList.add('has-image');
+          dom.bgFallbackBadge.classList.add('hidden');
+        } else {
+          dom.bgLayer.style.backgroundImage = '';
+          dom.bgLayer.classList.remove('has-image');
+          dom.bgFallbackBadge.classList.remove('hidden');
+        }
+        return;
+      }
+
+      if (path === ASSETS.arms) {
+        const entry = imageCache.get(ASSETS.arms);
+        if (entry && entry.status === 'loaded') {
+          dom.armsOverlay.src = entry.img.src;
+          dom.armsOverlay.classList.add('loaded');
+        } else {
+          dom.armsOverlay.classList.remove('loaded');
+        }
+        return;
+      }
+
+      // Refresh character visual if current phase uses this asset
+      renderPhaseVisual(state.phase, true);
+    }
+
+    /* =========================================================================
+       バイブレーション制御（非対応環境＆初回操作前ガード付き）
+       ========================================================================= */
+    let hasUserInteracted = false;
+
+    function markUserInteracted() {
+      hasUserInteracted = true;
+    }
+
+    function canVibrate() {
+      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
+        return false;
+      }
+      if (navigator.userActivation) {
+        return navigator.userActivation.hasBeenActive || hasUserInteracted;
+      }
+      return hasUserInteracted;
+    }
+
+    function triggerVibration(pattern) {
+      if (!state.vibrationEnabled || !canVibrate()) return;
+      try {
+        navigator.vibrate(pattern);
+      } catch (_) {
+        // Ignore environments where vibrate throws or is blocked
+      }
+    }
+
+    function stopVibration() {
+      if (!canVibrate()) return;
+      try {
+        navigator.vibrate(0);
+      } catch (_) {
+        // Ignore
+      }
+    }
+
+    /* =========================================================================
+       ゲーム状態
+       ========================================================================= */
+    const state = {
+      stamina: 100,
+      pressure: 0,
+      holding: false,
+      activePointerId: null,
+      ko: false,
+      phase: 'phase_1_glare',
+      vibrationEnabled: true,
+
+      struggle: {
+        active: false,
+        nextCountdownMs: null,
+        remainingMs: 0,
+        crushProgressMs: 0,
+        vibCooldownMs: 0
+      },
+
+      holdVibTimerMs: 0,
+      dialogueTimerMs: 0,
+      lastDialogueByPhase: {},
+      typewriterTimerId: null,
+      toastTimerId: null,
+      currentShakeClass: ''
+    };
+
+    /* =========================================================================
+       ユーティリティ
+       ========================================================================= */
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(max, val));
+    }
+
+    function randomBetween(min, max) {
+      return min + Math.random() * (max - min);
+    }
+
+    function computePhase() {
+      if (state.stamina <= 0) return 'phase_5_ko';
+      if (state.struggle.active) return 'phase_3_struggle';
+      if (state.stamina >= 75) return 'phase_1_glare';
+      if (state.stamina >= 40) return 'phase_2_pain';
+      return 'phase_4_limit';
+    }
+
+    /* =========================================================================
+       セリフ表示（一文字ずつタイプライター表示）
+       ========================================================================= */
+    function showDialogueForPhase(phaseId) {
+      const list = DIALOGUES[phaseId] || DIALOGUES.phase_1_glare;
+      if (!list || list.length === 0) return;
+
+      const lastIndex = state.lastDialogueByPhase[phaseId];
+      let idx = Math.floor(Math.random() * list.length);
+      if (list.length > 1 && idx === lastIndex) {
+        idx = (idx + 1) % list.length;
+      }
+      state.lastDialogueByPhase[phaseId] = idx;
+
+      const fullText = list[idx];
+      const speed = (PHASES[phaseId] && PHASES[phaseId].typeSpeedMs) || 38;
+
+      if (state.typewriterTimerId) {
+        clearInterval(state.typewriterTimerId);
+        state.typewriterTimerId = null;
+      }
+
+      dom.dialogueText.textContent = '';
+      let charIndex = 0;
+
+      state.typewriterTimerId = setInterval(() => {
+        charIndex += 1;
+        dom.dialogueText.textContent = fullText.slice(0, charIndex);
+        if (charIndex >= fullText.length) {
+          clearInterval(state.typewriterTimerId);
+          state.typewriterTimerId = null;
+        }
+      }, speed);
+    }
+
+    function showToast(text, type) {
+      if (state.toastTimerId) {
+        clearTimeout(state.toastTimerId);
+      }
+      dom.eventToast.textContent = text;
+      dom.eventToast.className = `visible toast-${type}`;
+      state.toastTimerId = setTimeout(() => {
+        dom.eventToast.classList.remove('visible');
+      }, 1500);
+    }
+
+    function triggerImpactFlash(type) {
+      dom.impactFlash.classList.remove('flash-crush', 'flash-ko');
+      void dom.impactFlash.offsetWidth; // Restart animation cleanly
+      dom.impactFlash.classList.add(type === 'ko' ? 'flash-ko' : 'flash-crush');
+    }
+
+    /* =========================================================================
+       フェーズ＆ビジュアル切り替え
+       ========================================================================= */
+    let lastRenderedPhase = null;
+
+    function renderPhaseVisual(phaseId, force = false) {
+      const cfg = PHASES[phaseId];
+      if (!cfg) return;
+
+      if (force || lastRenderedPhase !== phaseId) {
+        lastRenderedPhase = phaseId;
+        rootStyle.setProperty('--phase-accent', cfg.accent);
+        dom.phasePillText.textContent = cfg.badge;
+        dom.fallbackIcon.textContent = cfg.iconText;
+        dom.fallbackPhase.textContent = cfg.id;
+        dom.fallbackFilename.textContent = cfg.image;
+        dom.fallbackState.textContent = cfg.stateText;
+      }
+
+      const primary = imageCache.get(cfg.image);
+      const fallbackAsset = cfg.fallbackImage ? imageCache.get(cfg.fallbackImage) : null;
+
+      if (primary && primary.status === 'loaded') {
+        if (dom.charImage.src !== primary.img.src) {
+          dom.charImage.src = primary.img.src;
+        }
+        dom.charImage.classList.add('loaded');
+        dom.charFallback.classList.add('hidden');
+      } else if (fallbackAsset && fallbackAsset.status === 'loaded') {
+        if (dom.charImage.src !== fallbackAsset.img.src) {
+          dom.charImage.src = fallbackAsset.img.src;
+        }
+        dom.charImage.classList.add('loaded');
+        dom.charFallback.classList.add('hidden');
+      } else {
+        dom.charImage.classList.remove('loaded');
+        dom.charFallback.classList.remove('hidden');
+      }
+    }
+
+    /* =========================================================================
+       抵抗イベント（Struggle Event）制御
+       ========================================================================= */
+    function scheduleNextStruggle() {
+      state.struggle.nextCountdownMs = randomBetween(
+        GAME_CONFIG.struggleIntervalMinMs,
+        GAME_CONFIG.struggleIntervalMaxMs
+      );
+    }
+
+    function startStruggleEvent() {
+      state.struggle.active = true;
+      state.struggle.remainingMs = GAME_CONFIG.struggleDurationMs;
+      state.struggle.crushProgressMs = 0;
+      state.struggle.vibCooldownMs = 650;
+      state.struggle.nextCountdownMs = null;
+
+      dom.warningFrame.classList.add('active');
+      dom.struggleHud.classList.add('active');
+      dom.pressureThreshold.classList.add('active');
+      dom.btnHold.classList.add('struggle-urge');
+
+      triggerVibration([100, 50, 100]);
+      syncPhaseAndDialogue(true);
+    }
+
+    function endStruggleEvent(crushed) {
+      state.struggle.active = false;
+      state.struggle.remainingMs = 0;
+      state.struggle.crushProgressMs = 0;
+
+      dom.warningFrame.classList.remove('active');
+      dom.struggleHud.classList.remove('active');
+      dom.pressureThreshold.classList.remove('active');
+      dom.btnHold.classList.remove('struggle-urge');
+
+      if (crushed) {
+        state.stamina = clamp(state.stamina - GAME_CONFIG.struggleCrushBonusDamage, 0, 100);
+        triggerVibration([200, 60, 120]);
+        triggerImpactFlash(state.stamina <= 0 ? 'ko' : 'crush');
+        showToast(`CRUSHED! -${GAME_CONFIG.struggleCrushBonusDamage}% STAMINA`, 'crush');
+      } else {
+        state.stamina = clamp(state.stamina + GAME_CONFIG.struggleFailRecover, 0, 100);
+        showToast(`RESISTED! +${GAME_CONFIG.struggleFailRecover}% STAMINA`, 'resist');
+      }
+
+      if (state.stamina <= 0) {
+        enterKoState();
+      } else {
+        scheduleNextStruggle();
+        syncPhaseAndDialogue(true);
+      }
+    }
+
+    function enterKoState() {
+      if (state.ko) return;
+      state.ko = true;
+      state.stamina = 0;
+      state.holding = false;
+      state.activePointerId = null;
+
+      if (state.struggle.active) {
+        state.struggle.active = false;
+        dom.warningFrame.classList.remove('active');
+        dom.struggleHud.classList.remove('active');
+        dom.pressureThreshold.classList.remove('active');
+      }
+
+      dom.btnHold.classList.remove('holding', 'struggle-urge');
+      dom.btnHold.classList.add('ko-locked');
+      dom.btnHoldTitle.textContent = 'K.O. — 完全に脱力';
+      dom.btnHoldSub.textContent = '右上の RESET で最初からやり直す';
+      dom.btnReset.classList.add('reset-highlight');
+
+      triggerVibration([200, 60, 120]);
+      triggerImpactFlash('ko');
+      showToast('K.O. — 意識を失った', 'ko');
+      syncPhaseAndDialogue(true);
+    }
+
+    function syncPhaseAndDialogue(forceDialogue = false) {
+      const nextPhase = computePhase();
+      const changed = nextPhase !== state.phase;
+      state.phase = nextPhase;
+      renderPhaseVisual(state.phase);
+
+      if (changed || forceDialogue) {
+        state.dialogueTimerMs = 0;
+        showDialogueForPhase(state.phase);
+      }
+    }
+
+    /* =========================================================================
+       メインゲームループ (requestAnimationFrame)
+       ========================================================================= */
+    let lastFrameTime = performance.now();
+
+    function update(dtMs) {
+      const dtSec = dtMs / 1000;
+
+      // 1. Pressure update
+      if (state.holding && !state.ko) {
+        state.pressure = clamp(
+          state.pressure + GAME_CONFIG.pressureRisePerSec * dtSec,
+          0,
+          100
+        );
+      } else {
+        state.pressure = clamp(
+          state.pressure - GAME_CONFIG.pressureDecayPerSec * dtSec,
+          0,
+          100
+        );
+      }
+
+      // 2. Stamina update
+      if (!state.ko) {
+        if (state.holding && state.pressure > 5) {
+          const pNorm = state.pressure / 100;
+          const drainPerSec =
+            GAME_CONFIG.staminaDrainMinPerSec +
+            (GAME_CONFIG.staminaDrainMaxPerSec - GAME_CONFIG.staminaDrainMinPerSec) *
+              Math.pow(pNorm, 1.35);
+          state.stamina = clamp(state.stamina - drainPerSec * dtSec, 0, 100);
+        } else if (!state.holding && state.pressure < 10 && state.stamina > 0 && state.stamina < 100) {
+          state.stamina = clamp(
+            state.stamina + GAME_CONFIG.staminaRecoverPerSec * dtSec,
+            0,
+            100
+          );
+        }
+
+        if (state.stamina <= 0) {
+          enterKoState();
+          return;
+        }
+      }
+
+      // 3. Struggle Event scheduling & resolution
+      if (!state.ko) {
+        if (state.struggle.active) {
+          state.struggle.remainingMs -= dtMs;
+          state.struggle.vibCooldownMs -= dtMs;
+
+          if (state.struggle.vibCooldownMs <= 0) {
+            triggerVibration([70, 40, 70]);
+            state.struggle.vibCooldownMs = 850;
+          }
+
+          if (state.holding && state.pressure >= GAME_CONFIG.struggleRequiredPressure) {
+            state.struggle.crushProgressMs += dtMs;
+            dom.struggleStatusText.textContent = '押し潰し中！';
+          } else {
+            // Slight decay if player lets pressure drop below 70%
+            state.struggle.crushProgressMs = Math.max(0, state.struggle.crushProgressMs - dtMs * 0.45);
+            dom.struggleStatusText.textContent = '70%以上を維持！';
+          }
+
+          if (state.struggle.crushProgressMs >= GAME_CONFIG.struggleCrushHoldMs) {
+            endStruggleEvent(true);
+            return;
+          } else if (state.struggle.remainingMs <= 0) {
+            endStruggleEvent(false);
+            return;
+          }
+        } else {
+          const inWindow =
+            state.stamina <= GAME_CONFIG.struggleMaxStamina &&
+            state.stamina >= GAME_CONFIG.struggleMinStamina;
+
+          if (inWindow) {
+            if (state.struggle.nextCountdownMs === null) {
+              scheduleNextStruggle();
+            } else {
+              state.struggle.nextCountdownMs -= dtMs;
+              if (state.struggle.nextCountdownMs <= 0) {
+                startStruggleEvent();
+              }
+            }
+          } else {
+            state.struggle.nextCountdownMs = null;
+          }
+        }
+      }
+
+      // 4. Holding tactile pulse vibration (interval shortens as pressure rises)
+      if (state.holding && !state.ko && !state.struggle.active && state.pressure >= 15) {
+        state.holdVibTimerMs -= dtMs;
+        if (state.holdVibTimerMs <= 0) {
+          const pNorm = state.pressure / 100;
+          const duration = Math.round(28 + pNorm * 22); // 28ms - 50ms
+          triggerVibration(duration);
+          state.holdVibTimerMs = 520 - pNorm * 350; // 520ms down to 170ms
+        }
+      } else {
+        state.holdVibTimerMs = 0;
+      }
+
+      // 5. Phase & periodic dialogue refresh
+      syncPhaseAndDialogue(false);
+
+      if (!state.ko) {
+        state.dialogueTimerMs += dtMs;
+        const interval = state.struggle.active
+          ? 2400
+          : state.holding
+            ? GAME_CONFIG.dialogueAutoIntervalMs
+            : GAME_CONFIG.dialogueAutoIntervalMs * 1.45;
+        if (state.dialogueTimerMs >= interval) {
+          state.dialogueTimerMs = 0;
+          showDialogueForPhase(state.phase);
+        }
+      }
+    }
+
+    function render(now) {
+      const displayStamina = state.stamina <= 0 ? 0 : Math.ceil(state.stamina);
+      const displayPressure = Math.round(state.pressure);
+
+      // Gauges
+      dom.staminaValue.textContent = `${displayStamina}%`;
+      dom.staminaFill.style.width = `${state.stamina}%`;
+      dom.staminaGhost.style.width = `${state.stamina}%`;
+      dom.staminaTrack.setAttribute('aria-valuenow', String(displayStamina));
+
+      let staminaColor = '#22c55e';
+      if (state.stamina <= 0) staminaColor = '#64748b';
+      else if (state.stamina < 40) staminaColor = '#ef4444';
+      else if (state.stamina < 75) staminaColor = '#f59e0b';
+      rootStyle.setProperty('--stamina-color', staminaColor);
+
+      dom.pressureValue.textContent = `${displayPressure}%`;
+      dom.pressureFill.style.width = `${state.pressure}%`;
+      dom.pressureTrack.setAttribute('aria-valuenow', String(displayPressure));
+      rootStyle.setProperty('--pressure-ratio', (state.pressure / 100).toFixed(3));
+
+      // Struggle HUD progress bars
+      if (state.struggle.active) {
+        const crushPct = clamp(
+          (state.struggle.crushProgressMs / GAME_CONFIG.struggleCrushHoldMs) * 100,
+          0,
+          100
+        );
+        const timePct = clamp(
+          (state.struggle.remainingMs / GAME_CONFIG.struggleDurationMs) * 100,
+          0,
+          100
+        );
+        dom.struggleCrushFill.style.width = `${crushPct}%`;
+        dom.struggleTimeFill.style.width = `${timePct}%`;
+      }
+
+      // Dynamic Vignette (darkens and tightens as stamina drops)
+      const exhaustion = (100 - state.stamina) / 100;
+      const pressureNorm = state.pressure / 100;
+      const vignetteOpacity = clamp(0.24 + exhaustion * 0.72 + pressureNorm * 0.08, 0.24, 0.96);
+      const vignetteInner = clamp(58 - exhaustion * 36 - pressureNorm * 6, 16, 58);
+      rootStyle.setProperty('--vignette-opacity', vignetteOpacity.toFixed(3));
+      rootStyle.setProperty('--vignette-inner', `${vignetteInner.toFixed(1)}%`);
+
+      // Subtle character squeeze / breathing scale
+      const breathWave = state.ko ? 0 : Math.sin(now * (state.struggle.active ? 0.022 : 0.0055)) * 0.012;
+      const charScale = 1 + pressureNorm * 0.065 + breathWave;
+      const squeezeX = 1 - pressureNorm * 0.045;
+      const squeezeY = 1 + pressureNorm * 0.025;
+      rootStyle.setProperty('--char-scale', charScale.toFixed(4));
+      rootStyle.setProperty('--char-squeeze-x', squeezeX.toFixed(4));
+      rootStyle.setProperty('--char-squeeze-y', squeezeY.toFixed(4));
+      rootStyle.setProperty('--arms-squeeze', pressureNorm.toFixed(3));
+
+      // Screen shake class
+      let nextShake = '';
+      if (!state.ko) {
+        if (state.struggle.active) {
+          nextShake = 'shake-heavy';
+        } else if (state.holding && state.pressure >= 70) {
+          nextShake = 'shake-medium';
+        } else if (state.holding && state.pressure >= 28) {
+          nextShake = 'shake-light';
+        }
+      }
+
+      if (nextShake !== state.currentShakeClass) {
+        if (state.currentShakeClass) {
+          dom.shakeRoot.classList.remove(state.currentShakeClass);
+        }
+        if (nextShake) {
+          dom.shakeRoot.classList.add(nextShake);
+        }
+        state.currentShakeClass = nextShake;
+      }
+
+      // Dynamic HOLD button helper text
+      if (!state.ko) {
+        if (state.struggle.active) {
+          dom.btnHoldTitle.textContent = '押し潰せ！（HOLD）';
+          dom.btnHoldSub.textContent =
+            state.pressure >= GAME_CONFIG.struggleRequiredPressure
+              ? 'そのまま維持して抵抗を解除！'
+              : '長押しで Pressure 70% 以上へ！';
+        } else if (state.holding) {
+          dom.btnHoldTitle.textContent = '締め上げ中…（HOLD）';
+          dom.btnHoldSub.textContent =
+            state.pressure >= 80 ? '最大圧力で締め上げ中！' : 'そのまま長押しでスタミナを削る';
+        } else {
+          dom.btnHoldTitle.textContent = '締め上げる（HOLD）';
+          dom.btnHoldSub.textContent = '長押しで圧力を高める';
+        }
+      }
+    }
+
+    function gameLoop(now) {
+      const dtMs = Math.min(now - lastFrameTime, 100);
+      lastFrameTime = now;
+      update(dtMs);
+      render(now);
+      requestAnimationFrame(gameLoop);
+    }
+
+    /* =========================================================================
+       操作イベント（Pointer Events + Touchフォールバック + キーボード）
+       ========================================================================= */
+    function startHold() {
+      markUserInteracted();
+      if (state.ko || state.holding) return;
+      state.holding = true;
+      dom.btnHold.classList.add('holding');
+      triggerVibration(35);
+    }
+
+    function endHold() {
+      if (!state.holding) return;
+      state.holding = false;
+      state.activePointerId = null;
+      dom.btnHold.classList.remove('holding');
+    }
+
+    if (window.PointerEvent) {
+      dom.btnHold.addEventListener('pointerdown', (e) => {
+        if (e.button && e.button !== 0) return;
+        e.preventDefault();
+        state.activePointerId = e.pointerId;
+        if (typeof dom.btnHold.setPointerCapture === 'function') {
+          try {
+            dom.btnHold.setPointerCapture(e.pointerId);
+          } catch (_) {
+            // Ignore synthetic events without active pointer
+          }
+        }
+        startHold();
+      });
+
+      const handlePointerEnd = (e) => {
+        if (state.activePointerId !== null && e.pointerId !== state.activePointerId) return;
+        endHold();
+      };
+
+      dom.btnHold.addEventListener('pointerup', handlePointerEnd);
+      dom.btnHold.addEventListener('pointercancel', handlePointerEnd);
+      dom.btnHold.addEventListener('lostpointercapture', handlePointerEnd);
+
+      // Prevent long-press touch callout / scroll on Android Chrome
+      dom.btnHold.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+      }, { passive: false });
+    } else {
+      dom.btnHold.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        startHold();
+      }, { passive: false });
+      dom.btnHold.addEventListener('touchend', endHold);
+      dom.btnHold.addEventListener('touchcancel', endHold);
+      dom.btnHold.addEventListener('mousedown', (e) => {
+        if (e.button === 0) startHold();
+      });
+      window.addEventListener('mouseup', endHold);
+    }
+
+    // Keyboard support (Space / Enter) for desktop testing
+    window.addEventListener('keydown', (e) => {
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+        if (document.activeElement === dom.btnReset || document.activeElement === dom.btnVibrate) return;
+        e.preventDefault();
+        startHold();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        endHold();
+      }
+    });
+
+    // Ensure hold does not get stuck if app loses focus
+    window.addEventListener('blur', endHold);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        endHold();
+        stopVibration();
+      }
+    });
+
+    /* =========================================================================
+       バイブレーション切替＆リセットボタン
+       ========================================================================= */
+    dom.btnVibrate.addEventListener('click', () => {
+      markUserInteracted();
+      state.vibrationEnabled = !state.vibrationEnabled;
+      dom.btnVibrate.setAttribute('aria-pressed', String(state.vibrationEnabled));
+      dom.btnVibrate.classList.toggle('vib-on', state.vibrationEnabled);
+      dom.btnVibrate.classList.toggle('vib-off', !state.vibrationEnabled);
+      dom.iconVibOn.style.display = state.vibrationEnabled ? '' : 'none';
+      dom.iconVibOff.style.display = state.vibrationEnabled ? 'none' : '';
+      dom.btnVibrateLabel.textContent = state.vibrationEnabled ? 'VIB ON' : 'VIB OFF';
+
+      if (state.vibrationEnabled) {
+        triggerVibration(35);
+      } else {
+        stopVibration();
+      }
+    });
+
+    function resetGame() {
+      stopVibration();
+      state.stamina = 100;
+      state.pressure = 0;
+      state.holding = false;
+      state.activePointerId = null;
+      state.ko = false;
+      state.phase = 'phase_1_glare';
+      state.struggle.active = false;
+      state.struggle.nextCountdownMs = null;
+      state.struggle.remainingMs = 0;
+      state.struggle.crushProgressMs = 0;
+      state.struggle.vibCooldownMs = 0;
+      state.holdVibTimerMs = 0;
+      state.dialogueTimerMs = 0;
+
+      dom.warningFrame.classList.remove('active');
+      dom.struggleHud.classList.remove('active');
+      dom.pressureThreshold.classList.remove('active');
+      dom.eventToast.classList.remove('visible');
+      dom.btnHold.classList.remove('holding', 'struggle-urge', 'ko-locked');
+      dom.btnReset.classList.remove('reset-highlight');
+      dom.btnHoldTitle.textContent = '締め上げる（HOLD）';
+      dom.btnHoldSub.textContent = '長押しで圧力を高める';
+
+      if (state.currentShakeClass) {
+        dom.shakeRoot.classList.remove(state.currentShakeClass);
+        state.currentShakeClass = '';
+      }
+
+      renderPhaseVisual('phase_1_glare', true);
+      showDialogueForPhase('phase_1_glare');
+    }
+
+    dom.btnReset.addEventListener('click', resetGame);
+
+    /* =========================================================================
+       PWA Service Worker 登録
+       ========================================================================= */
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {
+          // Service Worker registration failed (e.g., restricted context)
+        });
+      });
+    }
+
+    /* =========================================================================
+       起動初期化
+       ========================================================================= */
+    preloadAllImages();
+    resetGame();
+    requestAnimationFrame((t) => {
+      lastFrameTime = t;
+      requestAnimationFrame(gameLoop);
+    });
+  </script>
+</body>
+</html>

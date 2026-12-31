@@ -1,0 +1,21 @@
+{
+  "name": "Bojack POV Bearhug Simulator",
+  "short_name": "Bearhug",
+  "description": "スマホ縦画面特化型の長押し・ゲージ管理型ミニゲーム（PWA）",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "portrait",
+  "background_color": "#090a0f",
+  "theme_color": "#090a0f",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23090a0f'/%3E%3Ccircle cx='256' cy='256' r='176' fill='none' stroke='%23ef4444' stroke-width='28'/%3E%3Ccircle cx='256' cy='256' r='116' fill='none' stroke='%23f97316' stroke-width='18' stroke-dasharray='32 16'/%3E%3Ctext x='256' y='282' text-anchor='middle' font-family='sans-serif' font-weight='900' font-size='96' fill='%23f8fafc'%3EHOLD%3C/text%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
